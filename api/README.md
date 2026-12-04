@@ -122,3 +122,17 @@ Nest is an MIT-licensed open source project. It can grow thanks to the sponsors 
 ## License
 
 Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+
+## Arranque local con Docker Compose
+
+Desde la raíz de Cuadre, define `DB_PASSWORD`, `JWT_SECRET` y `API_KEYS`
+en un archivo `.env` local y ejecuta `docker compose up --build`.
+El proxy local escucha en `http://localhost:8080`. Consulta `/health`
+para liveness y `/health/ready` para verificar PostgreSQL y Redis.
+
+El frontend local puede usar `http://localhost:4200`. Configura
+`CORS_ORIGINS` con orígenes exactos separados por comas si usas otros
+hosts o puertos. En producción esta variable es obligatoria.
+`TRUST_PROXY_HOPS` vale cero por defecto. Compose usa un salto porque la
+API recibe tráfico a través del Nginx incluido y no publica su puerto.
+Ajusta ese valor al despliegue real antes de ponerlo en producción.

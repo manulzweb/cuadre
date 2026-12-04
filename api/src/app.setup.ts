@@ -13,7 +13,6 @@ const CORS_ALLOWED_HEADERS = [
   'Content-Type',
   'Authorization',
   'X-CSRF-Token',
-  'x-csrf-token',
 ];
 
 /** Shared HTTP configuration used by main.ts and the e2e tests. */
@@ -44,6 +43,12 @@ export function configureSecurity(
 ) {
   const production = env.NODE_ENV === 'production';
 
+  const trustProxyHops = env.TRUST_PROXY_HOPS ?? '0';
+  if (!/^\d+$/.test(trustProxyHops) || !Number.isSafeInteger(Number(trustProxyHops))) {
+    throw new Error('TRUST_PROXY_HOPS debe ser un entero no negativo');
+  }
+  app.getHttpAdapter().getInstance().set('trust proxy', Number(trustProxyHops));
+
   // Swagger UI relies on inline scripts/styles, so CSP is relaxed outside production only.
   app.use(helmet(production ? {} : { contentSecurityPolicy: false }));
   app.use(cookieParser());
@@ -53,10 +58,22 @@ export function configureSecurity(
     .map((o) => o.trim())
     .filter(Boolean);
 
+  if (production && origins.length === 0) {
+    throw new Error('CORS_ORIGINS es obligatorio en producción');
+  }
+  for (const origin of origins) {
+    const parsed = URL.parse(origin);
+    if (!parsed || !['http:', 'https:'].includes(parsed.protocol) || parsed.origin !== origin) {
+      throw new Error('CORS_ORIGINS debe contener orígenes HTTP(S) exactos');
+    }
+  }
+
   app.enableCors({
-    origin: origins.length ? origins : true,
+    origin: origins.length ? origins : false,
     credentials: true,
     allowedHeaders: CORS_ALLOWED_HEADERS,
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    exposedHeaders: ['Retry-After'],
   });
 }
 
