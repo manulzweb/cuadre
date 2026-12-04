@@ -25,7 +25,7 @@ No implementa Redis, guards, rotacion real ni contexto transaccional por tenant.
 ## 2. Propuestas pendientes de confirmacion
 
 - Montaje de Better Auth bajo `/api/auth/identity`.
-- Nombre definitivo de la cookie CSRF: propuesta `cuadre_csrf`.
+- Asignación del origen permitido a cada canal en el despliegue final.
 - Formato exacto de la respuesta de `GET /api/auth/csrf`.
 - Tiempo de vida del access JWT.
 - Politica de logout cuando Redis no esta disponible.
@@ -39,7 +39,7 @@ No implementa Redis, guards, rotacion real ni contexto transaccional por tenant.
 | GET | `/health` | Fuera de prefijo y version | Ninguna | Ninguna | No |
 | GET | `/health/ready` | Fuera de prefijo y version | Ninguna | Ninguna | No |
 | * | `/api/auth/identity/*` | `/api/auth` | Better Auth | Segun Better Auth | Segun Better Auth |
-| GET | `/api/auth/csrf` | `/api/auth` | Refresh valido | `cuadre_csrf` | No |
+| GET | `/api/auth/csrf` | `/api/auth` | Refresh valido | `cuadre_csrf_pos` o `cuadre_csrf_platform` | No |
 | POST | `/api/auth/refresh` | `/api/auth` | Refresh valido | `pos_rt` o `plt_rt` | Si |
 | POST | `/api/auth/logout` | `/api/auth` | Refresh valido | `pos_rt` o `plt_rt` | Si |
 | * | `/api/v1/*` | `/api/v1` | Bearer JWT + sesion Redis | Ninguna | No |
@@ -60,7 +60,7 @@ Reglas de prefijo:
 |---|---|---|---|---|---|---|
 | `pos_rt` | Refresh POS | `/api/auth` | Si | Si en produccion | `Lax` | Omitido, host-only de la API |
 | `plt_rt` | Refresh Plataforma | `/api/auth` | Si | Si en produccion | `Strict` | Omitido, host-only de la API |
-| `cuadre_csrf` | Token CSRF | `/api/auth` | Si | Si en produccion | Segun canal | Omitido, host-only de la API |
+| `cuadre_csrf_pos` o `cuadre_csrf_platform` | Token CSRF | `/api/auth` | Si | Si en produccion | Segun canal | Omitido, host-only de la API |
 
 Reglas:
 
@@ -83,7 +83,7 @@ Flujo propuesto:
 
 1. Angular solicita `GET /api/auth/csrf` con credenciales.
 2. La API valida el refresh y la sesion.
-3. La API setea `cuadre_csrf` en el host de la API y devuelve el token en JSON.
+3. La API setea `cuadre_csrf_pos` o `cuadre_csrf_platform` en el host de la API y devuelve el token en JSON.
 4. Angular guarda el token en memoria.
 5. En `POST /api/auth/refresh` y `POST /api/auth/logout`, Angular envia
    `x-csrf-token`.
@@ -235,3 +235,17 @@ Pendiente y representado explicitamente:
 - Limites de body y timeouts por flujo.
 - `ResponseInterceptor`, compresion y `persistAuthorization`.
 - `ApiKeyGuard` y raw body.
+
+## Selección de canal en el esqueleto HTTP
+
+Las tres rutas `/api/auth/csrf`, `/api/auth/refresh` y `/api/auth/logout`
+requieren `x-auth-channel: pos` o `x-auth-channel: platform`. Un valor ausente
+o inválido devuelve `400 AUTH_CHANNEL_INVALID`. Este header selecciona el
+flujo. Cuando exista una sesión, su canal será validado contra el flujo.
+
+POS usa `pos_rt` y `cuadre_csrf_pos` con `SameSite=Lax`. Plataforma usa
+`plt_rt` y `cuadre_csrf_platform` con `SameSite=Strict`. Todas las cookies
+conservan `Path=/api/auth`. CSRF devuelve el token en JSON con
+`Cache-Control: no-store`. Refresh valida el token CSRF del canal antes
+de consumir su límite. Logout provisional solo limpia las cookies del
+canal solicitado. La revocación por `sid` sigue pendiente.

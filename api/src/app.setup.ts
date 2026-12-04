@@ -7,12 +7,13 @@ import {
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
-import { CSRF_HEADER_NAME } from './common/constants/cookie.constant.js';
+import { AUTH_CHANNEL_HEADER, CSRF_HEADER_NAME } from './common/constants/cookie.constant.js';
 
 const CORS_ALLOWED_HEADERS = [
   'Content-Type',
   'Authorization',
-  'X-CSRF-Token',
+  CSRF_HEADER_NAME,
+  AUTH_CHANNEL_HEADER,
 ];
 
 /** Shared HTTP configuration used by main.ts and the e2e tests. */

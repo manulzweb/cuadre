@@ -31,7 +31,7 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): CsrfTokenResponse {
-    return this.authService.issueCsrfToken(req, res);
+    return this.authService.issueCsrfToken(this.authService.getChannel(req), res);
   }
 
   @Post('refresh')
@@ -40,11 +40,15 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<never> {
-    const context = this.authService.getRefreshRateLimitContext(req);
+    const channel = this.authService.getChannel(req);
+    this.authService.assertCsrf(req, channel);
+    const context = this.authService.getRefreshRateLimitContext(req, channel);
     const rateLimit = await this.rateLimit.consume({
       flow: 'refresh',
       channel: context.channel,
-      identifiers: [`token:${context.token}`, `ip:${context.ip}`],
+      identifiers: context.token === 'anonymous'
+        ? [`ip:${context.ip}`]
+        : [`token:${context.token}`, `ip:${context.ip}`],
       limit: refreshLimit(),
     });
 
@@ -60,7 +64,6 @@ export class AuthController {
       );
     }
 
-    this.authService.assertCsrf(req);
     throw new NotImplementedException({
       statusCode: HttpStatus.NOT_IMPLEMENTED,
       code: 'AUTH_REFRESH_NOT_IMPLEMENTED',
@@ -74,7 +77,8 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): void {
-    this.authService.assertCsrf(req);
-    this.authService.clearAuthCookies(res);
+    const channel = this.authService.getChannel(req);
+    this.authService.assertCsrf(req, channel);
+    this.authService.clearAuthCookies(res, channel);
   }
 }

@@ -1,14 +1,13 @@
 // src/modules/auth/auth.service.ts
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import type { CookieOptions, Request, Response } from 'express';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   AUTH_COOKIE_PATH,
-  CSRF_COOKIE_NAME,
+  AUTH_CHANNEL_COOKIES,
+  AUTH_CHANNEL_HEADER,
+  type AuthChannel,
   CSRF_HEADER_NAME,
-  PLATFORM_REFRESH_COOKIE,
-  POS_REFRESH_COOKIE,
-  REFRESH_COOKIES,
 } from '../../common/constants/cookie.constant.js';
 import { CSRF_TOKEN_TTL_MS } from '../../common/constants/auth.constant.js';
 
@@ -18,21 +17,28 @@ export interface CsrfTokenResponse {
 }
 
 export interface RefreshRateLimitContext {
-  channel: 'pos' | 'platform' | 'unknown';
+  channel: AuthChannel;
   token: string;
   ip: string;
 }
 
 @Injectable()
 export class AuthService {
-  issueCsrfToken(req: Request, res: Response): CsrfTokenResponse {
+  getChannel(req: Request): AuthChannel {
+    const channel = req.headers[AUTH_CHANNEL_HEADER];
+    if (channel === 'pos' || channel === 'platform') return channel;
+    throw new BadRequestException({
+      code: 'AUTH_CHANNEL_INVALID',
+      message: 'x-auth-channel debe ser pos o platform',
+    });
+  }
+
+  issueCsrfToken(channel: AuthChannel, res: Response): CsrfTokenResponse {
     const csrfToken = randomBytes(32).toString('base64url');
     const expiresAt = new Date(Date.now() + CSRF_TOKEN_TTL_MS);
-    const sameSite = req.cookies?.[PLATFORM_REFRESH_COOKIE] ? 'strict' : 'lax';
-
-    res.cookie(CSRF_COOKIE_NAME, csrfToken, {
-      ...this.baseCookieOptions(),
-      sameSite,
+    res.setHeader('Cache-Control', 'no-store');
+    res.cookie(AUTH_CHANNEL_COOKIES[channel].csrf, csrfToken, {
+      ...this.baseCookieOptions(channel),
       maxAge: CSRF_TOKEN_TTL_MS,
     });
 
@@ -42,18 +48,16 @@ export class AuthService {
     };
   }
 
-  getRefreshRateLimitContext(req: Request): RefreshRateLimitContext {
-    const posToken = req.cookies?.[POS_REFRESH_COOKIE];
-    const platformToken = req.cookies?.[PLATFORM_REFRESH_COOKIE];
-    const channel = posToken ? 'pos' : platformToken ? 'platform' : 'unknown';
-    const token = posToken || platformToken || 'anonymous';
+  getRefreshRateLimitContext(req: Request, channel: AuthChannel): RefreshRateLimitContext {
+    const cookie = req.cookies?.[AUTH_CHANNEL_COOKIES[channel].refresh];
+    const token = typeof cookie === 'string' ? cookie : 'anonymous';
     const ip = req.ip || req.socket.remoteAddress || 'unknown';
 
     return { channel, token, ip };
   }
 
-  assertCsrf(req: Request): void {
-    const cookieToken = req.cookies?.[CSRF_COOKIE_NAME];
+  assertCsrf(req: Request, channel: AuthChannel): void {
+    const cookieToken = req.cookies?.[AUTH_CHANNEL_COOKIES[channel].csrf];
     const headerValue = req.headers[CSRF_HEADER_NAME];
     const headerToken = Array.isArray(headerValue) ? headerValue[0] : headerValue;
 
@@ -71,14 +75,16 @@ export class AuthService {
     }
   }
 
-  clearAuthCookies(res: Response): void {
-    for (const cookieName of [...REFRESH_COOKIES, CSRF_COOKIE_NAME]) {
-      res.clearCookie(cookieName, this.baseCookieOptions());
-    }
+  clearAuthCookies(res: Response, channel: AuthChannel): void {
+    const { refresh, csrf } = AUTH_CHANNEL_COOKIES[channel];
+    const options = this.baseCookieOptions(channel);
+    res.clearCookie(refresh, options);
+    res.clearCookie(csrf, options);
   }
 
-  private baseCookieOptions(): CookieOptions {
+  private baseCookieOptions(channel: AuthChannel): CookieOptions {
     return {
+      sameSite: AUTH_CHANNEL_COOKIES[channel].sameSite,
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       path: AUTH_COOKIE_PATH,

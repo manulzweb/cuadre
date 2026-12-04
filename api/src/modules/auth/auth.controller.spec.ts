@@ -20,7 +20,7 @@ describe('Auth skeleton (HTTP)', () => {
 
   beforeEach(async () => {
     redisPing = vi.fn().mockResolvedValue(true);
-    redisEval = vi.fn().mockResolvedValue([1, 60_000, 1, 60_000]);
+    redisEval = vi.fn().mockResolvedValue([1, 60_000]);
     postgresQuery = vi.fn().mockResolvedValue([{ '?column?': 1 }]);
 
     const providers = [
@@ -54,6 +54,7 @@ describe('Auth skeleton (HTTP)', () => {
   it('expone el token CSRF en JSON y en una cookie host-only', async () => {
     const response = await request(app.getHttpServer())
       .get('/api/auth/csrf')
+      .set('x-auth-channel', 'pos')
       .expect(200);
 
     expect(response.body.csrfToken).toEqual(expect.any(String));
@@ -61,7 +62,7 @@ describe('Auth skeleton (HTTP)', () => {
 
     const cookies = response.headers['set-cookie'] as unknown as string[];
     const csrfCookie = cookies.find((cookie) =>
-      cookie.startsWith('cuadre_csrf='),
+      cookie.startsWith('cuadre_csrf_pos='),
     );
 
     expect(csrfCookie).toContain('Path=/api/auth');
@@ -71,6 +72,7 @@ describe('Auth skeleton (HTTP)', () => {
   it('mantiene /api/auth/refresh estable mientras Redis no está conectado', async () => {
     const csrfResponse = await request(app.getHttpServer())
       .get('/api/auth/csrf')
+      .set('x-auth-channel', 'pos')
       .expect(200);
     const cookies = csrfResponse.headers['set-cookie'] as unknown as string[];
     const cookieHeader = cookies
@@ -79,6 +81,7 @@ describe('Auth skeleton (HTTP)', () => {
 
     const response = await request(app.getHttpServer())
       .post('/api/auth/refresh')
+      .set('x-auth-channel', 'pos')
       .set('Cookie', cookieHeader)
       .set('x-csrf-token', csrfResponse.body.csrfToken)
       .expect(501);
@@ -89,16 +92,20 @@ describe('Auth skeleton (HTTP)', () => {
   it('rechaza refresh sin token CSRF', async () => {
     const response = await request(app.getHttpServer())
       .post('/api/auth/refresh')
+      .set('x-auth-channel', 'pos')
       .expect(403);
 
     expect(response.body.code).toBe('AUTH_CSRF_INVALID');
   });
 
   it('responde 429 con Retry-After cuando se excede el límite de refresh', async () => {
-    redisEval.mockResolvedValueOnce([21, 30_000, 1, 60_000]);
+    redisEval.mockResolvedValueOnce([21, 30_000]);
 
     const response = await request(app.getHttpServer())
       .post('/api/auth/refresh')
+      .set('x-auth-channel', 'pos')
+      .set('Cookie', 'cuadre_csrf_pos=fixture')
+      .set('x-csrf-token', 'fixture')
       .expect(429);
 
     expect(response.body.code).toBe('RATE_LIMITED');
@@ -110,6 +117,9 @@ describe('Auth skeleton (HTTP)', () => {
 
     const response = await request(app.getHttpServer())
       .post('/api/auth/refresh')
+      .set('x-auth-channel', 'pos')
+      .set('Cookie', 'cuadre_csrf_pos=fixture')
+      .set('x-csrf-token', 'fixture')
       .expect(503);
 
     expect(response.body.code).toBe('REDIS_UNAVAILABLE');
@@ -118,6 +128,7 @@ describe('Auth skeleton (HTTP)', () => {
   it('logout limpia las cookies de refresh y CSRF', async () => {
     const csrfResponse = await request(app.getHttpServer())
       .get('/api/auth/csrf')
+      .set('x-auth-channel', 'pos')
       .expect(200);
     const cookies = csrfResponse.headers['set-cookie'] as unknown as string[];
     const cookieHeader = cookies
@@ -126,6 +137,7 @@ describe('Auth skeleton (HTTP)', () => {
 
     const response = await request(app.getHttpServer())
       .post('/api/auth/logout')
+      .set('x-auth-channel', 'pos')
       .set('Cookie', cookieHeader)
       .set('x-csrf-token', csrfResponse.body.csrfToken)
       .expect(204);
@@ -136,9 +148,9 @@ describe('Auth skeleton (HTTP)', () => {
     );
     expect(
       clearedCookies.some((cookie) => cookie.startsWith('plt_rt=;')),
-    ).toBe(true);
+    ).toBe(false);
     expect(
-      clearedCookies.some((cookie) => cookie.startsWith('cuadre_csrf=;')),
+      clearedCookies.some((cookie) => cookie.startsWith('cuadre_csrf_pos=;')),
     ).toBe(true);
   });
 
