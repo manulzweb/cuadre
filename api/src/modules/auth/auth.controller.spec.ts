@@ -1,0 +1,167 @@
+import { INestApplication } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { App } from 'supertest/types.js';
+import { DataSource } from 'typeorm';
+import { configureApp, configureSecurity } from '../../app.setup.js';
+import { RedisUnavailableError } from '../../redis/redis.errors.js';
+import { RedisService } from '../../redis/redis.service.js';
+import { HealthModule } from '../health/health.module.js';
+import { AuthModule } from './auth.module.js';
+
+describe('Auth skeleton (HTTP)', () => {
+  let app: INestApplication<App>;
+  let redisPing: ReturnType<typeof vi.fn>;
+  let redisEval: ReturnType<typeof vi.fn>;
+  let postgresQuery: ReturnType<typeof vi.fn>;
+
+  beforeEach(async () => {
+    redisPing = vi.fn().mockResolvedValue('PONG');
+    redisEval = vi.fn().mockResolvedValue([1, 60_000, 1, 60_000]);
+    postgresQuery = vi.fn().mockResolvedValue([{ '?column?': 1 }]);
+
+    const moduleFixture = await Test.createTestingModule({
+      imports: [AuthModule, HealthModule],
+      providers: [
+        {
+          provide: RedisService,
+          useValue: { ping: redisPing, eval: redisEval },
+        },
+        {
+          provide: DataSource,
+          useValue: { isInitialized: true, query: postgresQuery },
+        },
+        {
+          provide: ConfigService,
+          useValue: { get: (_key: string, fallback: unknown) => fallback },
+        },
+      ],
+    }).compile();
+
+    app = moduleFixture.createNestApplication();
+    configureApp(app);
+    configureSecurity(app, { ...process.env, NODE_ENV: 'test' });
+    await app.init();
+  });
+
+  afterEach(async () => {
+    await app.close();
+  });
+
+  it('expone el token CSRF en JSON y en una cookie host-only', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/api/auth/csrf')
+      .expect(200);
+
+    expect(response.body.csrfToken).toEqual(expect.any(String));
+    expect(response.body.expiresAt).toEqual(expect.any(String));
+
+    const cookies = response.headers['set-cookie'] as unknown as string[];
+    const csrfCookie = cookies.find((cookie) =>
+      cookie.startsWith('cuadre_csrf='),
+    );
+
+    expect(csrfCookie).toContain('Path=/api/auth');
+    expect(csrfCookie).toContain('HttpOnly');
+  });
+
+  it('mantiene /api/auth/refresh estable mientras Redis no está conectado', async () => {
+    const csrfResponse = await request(app.getHttpServer())
+      .get('/api/auth/csrf')
+      .expect(200);
+    const cookies = csrfResponse.headers['set-cookie'] as unknown as string[];
+    const cookieHeader = cookies
+      .map((cookie) => cookie.split(';')[0])
+      .join('; ');
+
+    const response = await request(app.getHttpServer())
+      .post('/api/auth/refresh')
+      .set('Cookie', cookieHeader)
+      .set('x-csrf-token', csrfResponse.body.csrfToken)
+      .expect(501);
+
+    expect(response.body.code).toBe('AUTH_REFRESH_NOT_IMPLEMENTED');
+  });
+
+  it('rechaza refresh sin token CSRF', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/api/auth/refresh')
+      .expect(403);
+
+    expect(response.body.code).toBe('AUTH_CSRF_INVALID');
+  });
+
+  it('responde 429 con Retry-After cuando se excede el límite de refresh', async () => {
+    redisEval.mockResolvedValueOnce([21, 30_000, 1, 60_000]);
+
+    const response = await request(app.getHttpServer())
+      .post('/api/auth/refresh')
+      .expect(429);
+
+    expect(response.body.code).toBe('RATE_LIMITED');
+    expect(response.headers['retry-after']).toBe('30');
+  });
+
+  it('responde 503 REDIS_UNAVAILABLE si Redis falla en refresh', async () => {
+    redisEval.mockRejectedValueOnce(new RedisUnavailableError());
+
+    const response = await request(app.getHttpServer())
+      .post('/api/auth/refresh')
+      .expect(503);
+
+    expect(response.body.code).toBe('REDIS_UNAVAILABLE');
+  });
+
+  it('logout limpia las cookies de refresh y CSRF', async () => {
+    const csrfResponse = await request(app.getHttpServer())
+      .get('/api/auth/csrf')
+      .expect(200);
+    const cookies = csrfResponse.headers['set-cookie'] as unknown as string[];
+    const cookieHeader = cookies
+      .map((cookie) => cookie.split(';')[0])
+      .join('; ');
+
+    const response = await request(app.getHttpServer())
+      .post('/api/auth/logout')
+      .set('Cookie', cookieHeader)
+      .set('x-csrf-token', csrfResponse.body.csrfToken)
+      .expect(204);
+
+    const clearedCookies = response.headers['set-cookie'] as unknown as string[];
+    expect(clearedCookies.some((cookie) => cookie.startsWith('pos_rt=;'))).toBe(
+      true,
+    );
+    expect(
+      clearedCookies.some((cookie) => cookie.startsWith('plt_rt=;')),
+    ).toBe(true);
+    expect(
+      clearedCookies.some((cookie) => cookie.startsWith('cuadre_csrf=;')),
+    ).toBe(true);
+  });
+
+  it('expone liveness y readiness fuera del prefijo y versionado', async () => {
+    await request(app.getHttpServer()).get('/health').expect(200);
+
+    const response = await request(app.getHttpServer())
+      .get('/health/ready')
+      .expect(200);
+
+    expect(response.body.status).toBe('ready');
+    expect(response.body.checks).toEqual({ postgres: 'up', redis: 'up' });
+  });
+
+  it('readiness responde 503 cuando una dependencia falla', async () => {
+    redisPing.mockResolvedValueOnce(false);
+
+    const response = await request(app.getHttpServer())
+      .get('/health/ready')
+      .expect(503);
+
+    expect(response.body.code).toBe('SERVICE_UNAVAILABLE');
+    expect(response.body.details).toEqual({
+      postgres: 'up',
+      redis: 'down',
+    });
+  });
+});
