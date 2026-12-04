@@ -34,7 +34,10 @@ describe('Auth skeleton (HTTP)', () => {
         },
         {
           provide: ConfigService,
-          useValue: { get: (_key: string, fallback: unknown) => fallback },
+          useValue: {
+            get: (_key: string, fallback: unknown) => fallback,
+            getOrThrow: () => 'fixture-secret',
+          },
         },
     ];
     const moduleFixture = await Test.createTestingModule({
@@ -69,7 +72,7 @@ describe('Auth skeleton (HTTP)', () => {
     expect(csrfCookie).toContain('HttpOnly');
   });
 
-  it('mantiene /api/auth/refresh estable mientras Redis no está conectado', async () => {
+  it('rechaza refresh sin cookie de sesión', async () => {
     const csrfResponse = await request(app.getHttpServer())
       .get('/api/auth/csrf')
       .set('x-auth-channel', 'pos')
@@ -84,9 +87,9 @@ describe('Auth skeleton (HTTP)', () => {
       .set('x-auth-channel', 'pos')
       .set('Cookie', cookieHeader)
       .set('x-csrf-token', csrfResponse.body.csrfToken)
-      .expect(501);
+      .expect(401);
 
-    expect(response.body.code).toBe('AUTH_REFRESH_NOT_IMPLEMENTED');
+    expect(response.body.code).toBe('REFRESH_TOKEN_INVALID');
   });
 
   it('rechaza refresh sin token CSRF', async () => {

@@ -125,24 +125,12 @@ Contrato de `POST /api/auth/refresh`:
 
 - Entrada: cookie `pos_rt` o `plt_rt`, header `x-csrf-token`, sin body.
 - Exito: `200` con access JWT nuevo y `Set-Cookie` de refresh rotado.
-- Respuesta propuesta:
-  ```json
-  {
-    "accessToken": "...",
-    "tokenType": "Bearer",
-    "expiresIn": 0,
-    "session": {
-      "expiresAt": "2026-12-04T00:00:00.000Z",
-      "idleExpiresAt": "2026-12-04T00:00:00.000Z"
-    }
-  }
-  ```
-  `expiresIn` queda pendiente de definir con el TTL del access JWT.
+- Respuesta actual: `{ accessToken, expiresIn }`. El JWT dura hasta 900 segundos y se acota por el vencimiento absoluto de la sesión.
 - No se devuelve el refresh token en el body.
 - Duplicado dentro de gracia: `409` con
   `code: REFRESH_TOKEN_DUPLICATE_IN_GRACE`, sin `Set-Cookie` y sin access JWT.
 - Fuera de gracia o reutilizacion: `401` con
-  `code: SESSION_REVOKED` y revocacion de la familia.
+  `code: REFRESH_TOKEN_REUSED` y revocación de la familia.
 - Angular debe compartir un unico refresh en curso y reintentar la solicitud
   protegida cuando termine el refresh original.
 
@@ -151,7 +139,7 @@ Contrato de `POST /api/auth/logout`:
 - Entrada: cookie de refresh, header `x-csrf-token`, sin body.
 - Exito propuesto: `204`, revocacion de la sesion y limpieza de cookie.
 - Debe ser idempotente respecto a una sesion ya revocada.
-- El comportamiento con Redis caido queda pendiente de confirmacion.
+- Si Redis no está disponible para revocar el token, responde `503 REDIS_UNAVAILABLE` y conserva la cookie para reintentar.
 
 ## 7. Tenant
 
@@ -205,47 +193,26 @@ Codigos propuestos:
 - Las respuestas no deben exponer credenciales, cadenas de conexion ni detalles
   internos.
 
-## 10. Estado de implementacion del esqueleto
+## 10. Estado de implementación
 
-Implementado:
-
-- Prefijo `api` con versionado URI por defecto `1`.
-- `/api/v1` para negocio, `/api/auth` neutral y `/health` fuera de prefijo.
-- `GET /api/auth/csrf` con cookie host-only y token en JSON.
-- `POST /api/auth/logout` con validacion CSRF y limpieza de cookies.
-- `GET /health` y `GET /health/ready` estables.
-- Constantes de sesion, cookies, canales y gracia de refresh.
-
-Pendiente y representado explicitamente:
-
-- `POST /api/auth/refresh` responde `501` con
-  `code: AUTH_REFRESH_NOT_IMPLEMENTED` hasta conectar Redis y la sesion.
-- `GET /health/ready` responde `503` con
-  `code: SERVICE_UNAVAILABLE` hasta conectar PostgreSQL y Redis.
-- Mejor Auth, guards, rotacion real, rate limiting y tenant transaccional no
-  estan conectados.
-
-## 11. Fuera de este entregable
-
-- Redis y rate limiting.
-- Better Auth real y emision/verificacion JWT.
-- Guards globales.
-- Rotacion atomica en Redis.
-- Contexto transaccional por tenant con TypeORM.
-- Limites de body y timeouts por flujo.
-- `ResponseInterceptor`, compresion y `persistAuthorization`.
-- `ApiKeyGuard` y raw body.
+- Rutas neutrales bajo `/api/auth` y rutas de negocio bajo `/api/v1`.
+- Liveness en `/health` y readiness en `/health/ready`, con PostgreSQL y Redis.
+- Rate limiting conectado en refresh.
+- `SessionStore` implementa creación interna, lectura, rotación y revocación. La sesión y su familia comparten `sid`. Redis guarda los hashes del refresh y la hora de rotación, y los scripts usan la hora de Redis.
+- Refresh devuelve `200` con JWT y cookie rotada para una sesión existente, `409` para duplicado en gracia y `401` para token desconocido, expirado o reutilizado fuera de gracia.
+- Logout revoca la sesión del canal solicitado y limpia sus cookies.
+- Pendientes: inicio de sesión con Better Auth, guard JWT con verificación de sesión, cierre global, auditoría persistente de reutilización y contexto transaccional por tenant.
+- El límite de dos sesiones por usuario y canal usa un índice Redis. Con la política `volatile-lru`, desalojar ese índice puede afectar el límite hasta que vuelvan a abrirse sesiones. Debe resolverse antes de habilitar login.
 
 ## Selección de canal en el esqueleto HTTP
 
 Las tres rutas `/api/auth/csrf`, `/api/auth/refresh` y `/api/auth/logout`
 requieren `x-auth-channel: pos` o `x-auth-channel: platform`. Un valor ausente
 o inválido devuelve `400 AUTH_CHANNEL_INVALID`. Este header selecciona el
-flujo. Cuando exista una sesión, su canal será validado contra el flujo.
+flujo y determina el espacio de claves de sesión en Redis.
 
 POS usa `pos_rt` y `cuadre_csrf_pos` con `SameSite=Lax`. Plataforma usa
 `plt_rt` y `cuadre_csrf_platform` con `SameSite=Strict`. Todas las cookies
 conservan `Path=/api/auth`. CSRF devuelve el token en JSON con
 `Cache-Control: no-store`. Refresh valida el token CSRF del canal antes
-de consumir su límite. Logout provisional solo limpia las cookies del
-canal solicitado. La revocación por `sid` sigue pendiente.
+de consumir su límite. Logout revoca la sesión y limpia las cookies del canal solicitado.

@@ -75,6 +75,17 @@ export class AuthService {
     }
   }
 
+  setRefreshCookie(res: Response, channel: AuthChannel, token: string, maxAge: number): void {
+    res.cookie(AUTH_CHANNEL_COOKIES[channel].refresh, token, {
+      ...this.baseCookieOptions(channel),
+      maxAge,
+    });
+  }
+
+  clearRefreshCookie(res: Response, channel: AuthChannel): void {
+    res.clearCookie(AUTH_CHANNEL_COOKIES[channel].refresh, this.baseCookieOptions(channel));
+  }
+
   clearAuthCookies(res: Response, channel: AuthChannel): void {
     const { refresh, csrf } = AUTH_CHANNEL_COOKIES[channel];
     const options = this.baseCookieOptions(channel);
