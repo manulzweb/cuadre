@@ -69,6 +69,14 @@ export class EnvironmentVariables {
   DB_SYNCHRONIZE: boolean = false;
 
   @IsString()
+  @IsOptional()
+  PLATFORM_DB_USERNAME?: string;
+
+  @IsString()
+  @IsOptional()
+  PLATFORM_DB_PASSWORD?: string;
+
+  @IsString()
   @MinLength(8)
   JWT_SECRET: string;
 
@@ -83,6 +91,65 @@ export class EnvironmentVariables {
   @IsString()
   @IsOptional()
   CORS_ORIGINS?: string;
+
+  @IsNumber()
+  @Min(1)
+  @IsOptional()
+  CORS_MAX_AGE_SECONDS: number = 600;
+
+  @IsString()
+  @IsOptional()
+  TRUST_PROXY?: string;
+
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  TRUST_PROXY_HOPS: number = 0;
+
+  @IsString()
+  @Matches(/^[1-9]\d*(b|kb|mb)$/i)
+  @IsOptional()
+  HTTP_JSON_BODY_LIMIT: string = '1mb';
+
+  @IsString()
+  @Matches(/^[1-9]\d*(b|kb|mb)$/i)
+  @IsOptional()
+  HTTP_FORM_BODY_LIMIT: string = '256kb';
+
+  @IsString()
+  @Matches(/^[1-9]\d*(b|kb|mb)$/i)
+  @IsOptional()
+  HTTP_WEBHOOK_BODY_LIMIT: string = '1mb';
+
+  @IsNumber()
+  @Min(1000)
+  @IsOptional()
+  HTTP_REQUEST_TIMEOUT_MS: number = 30000;
+
+  @IsNumber()
+  @Min(1000)
+  @IsOptional()
+  HTTP_HEADERS_TIMEOUT_MS: number = 15000;
+
+  @IsNumber()
+  @Min(1000)
+  @IsOptional()
+  HTTP_KEEP_ALIVE_TIMEOUT_MS: number = 5000;
+
+  @IsNumber()
+  @Min(1)
+  @IsOptional()
+  THROTTLE_LOGIN_LIMIT: number = 5;
+
+  @IsNumber()
+  @Min(1)
+  @IsOptional()
+  THROTTLE_REFRESH_LIMIT: number = 20;
+
+  @IsNumber()
+  @Min(1)
+  @IsOptional()
+  THROTTLE_PRIVATE_LIMIT: number = 120;
 
   @IsString()
   @Matches(/^rediss?:\/\/\S+$/i, {
@@ -140,6 +207,15 @@ export function validate(config: Record<string, unknown>) {
     }
   }
 
+  if (
+    validatedConfig.HTTP_HEADERS_TIMEOUT_MS >
+    validatedConfig.HTTP_REQUEST_TIMEOUT_MS
+  ) {
+    throw new Error(
+      'Error de validación de variables de entorno: HTTP_HEADERS_TIMEOUT_MS no puede superar HTTP_REQUEST_TIMEOUT_MS',
+    );
+  }
+
   return validatedConfig;
 }
 
@@ -158,6 +234,13 @@ function validateProductionSecrets(config: EnvironmentVariables): string[] {
   }
   if (secret.length < 32) {
     problems.push('JWT_SECRET debe tener al menos 32 caracteres en producción');
+  }
+
+  if (!config.CORS_ORIGINS?.trim()) {
+    problems.push('CORS_ORIGINS es obligatorio en producción');
+  }
+  if (config.DB_SYNCHRONIZE) {
+    problems.push('DB_SYNCHRONIZE debe estar desactivado en producción');
   }
 
   const keys = config.API_KEYS.split(',')

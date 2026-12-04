@@ -9,6 +9,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { currentRequestId } from '../observability/request-context.js';
 
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
@@ -22,7 +23,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let code = 'INTERNAL_ERROR';
     let message: string | string[] = 'Internal server error';
-    let details: Record<string, any> | undefined = undefined;
+    let details: Record<string, unknown> | undefined = undefined;
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
@@ -35,16 +36,25 @@ export class HttpExceptionFilter implements ExceptionFilter {
         typeof exceptionResponse === 'object' &&
         exceptionResponse !== null
       ) {
-        const resObj = exceptionResponse as Record<string, any>;
-        message = resObj.message || exception.message;
-        code = resObj.code || this.getDefaultCodeForStatus(status);
+        const resObj = exceptionResponse as Record<string, unknown>;
+        message =
+          (resObj.message as string | string[] | undefined) ||
+          exception.message;
+        code =
+          (resObj.code as string | undefined) ||
+          this.getDefaultCodeForStatus(status);
         details =
-          resObj.details ||
+          (resObj.details as Record<string, unknown> | undefined) ||
           (Array.isArray(resObj.message)
             ? { validationErrors: resObj.message }
             : undefined);
       }
     } else if (exception instanceof Error) {
+      const transportError = exception as Error & {
+        status?: number;
+        statusCode?: number;
+        type?: string;
+      };
       if (
         'code' in exception &&
         (exception as { code: unknown }).code === 'EBADCSRFTOKEN'
@@ -52,6 +62,17 @@ export class HttpExceptionFilter implements ExceptionFilter {
         status = HttpStatus.FORBIDDEN;
         code = 'AUTH_CSRF_INVALID';
         message = 'Token CSRF inválido o ausente';
+      } else if (
+        transportError.status === 413 ||
+        transportError.statusCode === 413
+      ) {
+        status = HttpStatus.PAYLOAD_TOO_LARGE;
+        code = 'PAYLOAD_TOO_LARGE';
+        message = 'El cuerpo de la solicitud supera el límite permitido';
+      } else if (transportError.type === 'entity.parse.failed') {
+        status = HttpStatus.BAD_REQUEST;
+        code = 'INVALID_JSON';
+        message = 'El cuerpo JSON no es válido';
       } else {
         this.logger.error(
           `Unhandled error: ${exception.message}`,
@@ -70,7 +91,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
       message,
       details,
       timestamp: new Date().toISOString(),
-      path: request.url,
+      path: request.originalUrl.split('?')[0],
+      requestId: currentRequestId(),
     });
   }
 
@@ -86,6 +108,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
         return 'RESOURCE_NOT_FOUND';
       case HttpStatus.CONFLICT:
         return 'RESOURCE_CONFLICT';
+      case HttpStatus.TOO_MANY_REQUESTS:
+        return 'RATE_LIMITED';
       case HttpStatus.SERVICE_UNAVAILABLE:
         return 'SERVICE_UNAVAILABLE';
       default:

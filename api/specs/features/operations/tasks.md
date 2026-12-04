@@ -1,0 +1,21 @@
+# API Operations Tasks
+
+- [x] OPS-T001: Add request/correlation IDs.
+- [x] OPS-T002: Add structured redacting logger.
+- [x] OPS-T003: Validate trusted proxy configuration.
+- [x] OPS-T004: Enforce exact production CORS configuration.
+- [x] OPS-T005: Expose rate-limit and request ID headers.
+- [x] OPS-T006: Add route-aware body limits.
+- [x] OPS-T007: Preserve raw webhook payloads.
+- [x] OPS-T008: Configure HTTP server timeouts.
+- [x] OPS-T009: Enable graceful shutdown hooks.
+- [x] OPS-T010: Add global Redis-backed private route limit.
+- [x] OPS-T011: Keep atomic flow-specific rate-limit service.
+- [x] OPS-T012: Check PostgreSQL and Redis readiness.
+- [x] OPS-T013: Normalize malformed and oversized payload errors.
+- [x] OPS-T014: Disable Swagger in production.
+- [x] OPS-T015: Configure Swagger Bearer persistence outside production.
+- [x] OPS-T016: Forbid automatic schema synchronization in production.
+- [x] OPS-T017: Document why the response interceptor is not globally active.
+- [ ] OPS-T018: Add provider-specific webhook signature adapters.
+- [ ] OPS-T019: Connect logs and metrics to the selected OCI collector.

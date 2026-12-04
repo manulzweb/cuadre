@@ -18,7 +18,7 @@ local time = redis.call('TIME')
 local now = time[1] * 1000 + math.floor(time[2] / 1000)
 local expiry = now + tonumber(ARGV[3])
 redis.call('HSET', KEYS[1], 'identity', ARGV[1], 'current', ARGV[2],
-  'createdAt', now, 'lastActivityAt', now, 'expiresAt', expiry)
+  'createdAt', now, 'lastActivityAt', now, 'expiresAt', expiry, 'userIndex', KEYS[2])
 redis.call('PEXPIREAT', KEYS[1], expiry)
 local latest = redis.call('ZREVRANGE', KEYS[2], 0, 0, 'WITHSCORES')
 local score = #latest == 0 and now or math.max(now, tonumber(latest[2]) + 1)
@@ -44,7 +44,12 @@ local now = time[1] * 1000 + math.floor(time[2] / 1000)
 local expiry = tonumber(redis.call('HGET', KEYS[1], 'expiresAt'))
 local activity = tonumber(redis.call('HGET', KEYS[1], 'lastActivityAt'))
 if now >= expiry or now - activity >= tonumber(ARGV[4]) then
+  local userIndex = redis.call('HGET', KEYS[1], 'userIndex')
   redis.call('DEL', KEYS[1])
+  if userIndex then
+    redis.call('ZREM', userIndex, KEYS[1])
+    if redis.call('ZCARD', userIndex) == 0 then redis.call('DEL', userIndex) end
+  end
   return {'expired'}
 end
 local identity = redis.call('HGET', KEYS[1], 'identity')
@@ -54,8 +59,17 @@ if ARGV[1] == 'read' or ARGV[1] == 'touch' then
 end
 local used = tonumber(redis.call('HGET', KEYS[1], 'used:' .. ARGV[2]))
 if current ~= ARGV[2] and not used then return {'invalid'} end
+if ARGV[1] == 'validate' then
+  if used or current ~= ARGV[2] then return {'invalid'} end
+  return {'ok', identity, expiry - now}
+end
 if ARGV[1] == 'revoke' then
+  local userIndex = redis.call('HGET', KEYS[1], 'userIndex')
   redis.call('DEL', KEYS[1])
+  if userIndex then
+    redis.call('ZREM', userIndex, KEYS[1])
+    if redis.call('ZCARD', userIndex) == 0 then redis.call('DEL', userIndex) end
+  end
   return {'ok'}
 end
 if used then
@@ -67,13 +81,23 @@ redis.call('HSET', KEYS[1], 'used:' .. current, now, 'current', ARGV[3])
 return {'ok', identity, expiry - now}
 `;
 
+const REVOKE_ALL = `
+local sessions = redis.call('ZRANGE', KEYS[1], 0, -1)
+for _, sessionKey in ipairs(sessions) do redis.call('DEL', sessionKey) end
+redis.call('DEL', KEYS[1])
+return #sessions
+`;
+
 export interface SessionIdentity {
   userId: string;
   tenantId?: string;
   tokenVersion: number;
+  email: string;
+  roles: string[];
+  permissions: string[];
 }
 
-type SessionAction = 'rotate' | 'revoke' | 'read' | 'touch';
+type SessionAction = 'rotate' | 'revoke' | 'read' | 'touch' | 'validate';
 type SessionStatus = 'missing' | 'expired' | 'invalid' | 'duplicate' | 'reused';
 
 export type SessionResult =
@@ -98,7 +122,7 @@ export class SessionStore {
       [JSON.stringify(identity), this.digest(refreshToken), POLICY[channel].absoluteMs],
     );
     if (result !== 1) throw new ServiceUnavailableException('No se pudo abrir la sesión');
-    return { sid, refreshToken };
+    return { sid, refreshToken, remainingMs: POLICY[channel].absoluteMs };
   }
 
   async rotate(channel: AuthChannel, token: string) {
@@ -114,6 +138,30 @@ export class SessionStore {
   async revoke(channel: AuthChannel, token: string): Promise<void> {
     const sid = this.tokenSessionId(token);
     if (sid) await this.access(channel, sid, 'revoke', this.digest(token));
+  }
+
+  async revokeAll(channel: AuthChannel, userId: string): Promise<number> {
+    const userKey = createHash('sha256').update(userId).digest('hex');
+    const result = await this.eval(
+      REVOKE_ALL,
+      [`${this.prefix(channel)}:user:${userKey}`],
+      [],
+    );
+    if (typeof result !== 'number') {
+      throw new ServiceUnavailableException({
+        code: 'REDIS_UNAVAILABLE',
+        message: 'Respuesta de revocación inválida',
+      });
+    }
+    return result;
+  }
+
+  async validateRefresh(channel: AuthChannel, token: string): Promise<SessionResult> {
+    const sid = this.tokenSessionId(token);
+    if (!sid) return { status: 'invalid' };
+    return this.parse(
+      await this.access(channel, sid, 'validate', this.digest(token)),
+    );
   }
 
   async read(channel: AuthChannel, sid: string, touch = false): Promise<SessionResult> {

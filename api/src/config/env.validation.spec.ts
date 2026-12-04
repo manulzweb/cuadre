@@ -8,6 +8,7 @@ const prod = {
   NODE_ENV: 'production',
   JWT_SECRET: strongSecret,
   API_KEYS: 'k-7f3a9c1e22b84d,k-91bb04d7c5e1aa',
+  CORS_ORIGINS: 'https://pos.example.com,https://app.example.com',
 };
 
 describe('env validation', () => {

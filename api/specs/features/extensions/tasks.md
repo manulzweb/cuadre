@@ -1,0 +1,21 @@
+# Extensions Tasks
+
+- [x] EXT-T001: Definir catálogo de feature flags.
+- [x] EXT-T002: Implementar guard y decorador de feature flags.
+- [x] EXT-T003: Adoptar el puerto canónico de EntityManager tenant.
+- [x] EXT-T004: Implementar cuadrícula Retail.
+- [x] EXT-T005: Implementar contrato de venta por peso.
+- [x] EXT-T006: Implementar mesas y restricción de cuenta activa.
+- [x] EXT-T007: Implementar ítems, notas y modificadores.
+- [x] EXT-T008: Implementar comandas sin precios y sus transiciones.
+- [x] EXT-T009: Implementar división exacta de cuenta.
+- [x] EXT-T010: Implementar cotizaciones y cálculo monetario exacto.
+- [x] EXT-T011: Implementar aceptación, vencimiento y conversión idempotente.
+- [x] EXT-T012: Definir contrato desacoplado con Sales.
+- [x] EXT-T013: Implementar outbox de integración.
+- [x] EXT-T014: Implementar remisiones.
+- [x] EXT-T015: Implementar límite y elegibilidad de crédito.
+- [x] EXT-T016: Crear template SQL idempotente por tenant.
+- [ ] EXT-T017: Conectar consumidor outbox del módulo Sales.
+- [ ] EXT-T018: Añadir worker de expiración masiva de cotizaciones.
+- [ ] EXT-T019: Verificar criterios de aceptación con PostgreSQL real.

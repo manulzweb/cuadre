@@ -1,92 +1,24 @@
-# cuadre api Architecture
+# Arquitectura de Cuadre POS
 
-## 1. Architecture Style
+## Límites de la aplicación
 
-The application uses layered architecture with NestJS modules.
+Cuadre POS usa una API NestJS independiente del frontend Angular. Las rutas operativas viven en `/api/v1`, las rutas de autenticación en `/api/auth` y la salud del proceso en `/health` y `/health/ready`. El backend se despliega en OCI.
 
-Each module encapsulates a business domain and contains its controller, service, DAO, DTOs, entities and mapper as required.
+- **Plataforma** administra tenants, identidades, membresías, planes, suscripciones, cupones y auditoría del SaaS.
+- **Núcleo POS** concentra catálogo, precios, inventario, caja, venta, pagos, devoluciones y gastos. Los modelos operativos comparten estas reglas.
+- **Retail** agrega acceso rápido y venta por peso. **Gastronomía** agrega mesas, pedidos y comandas. **B2B** agrega cotizaciones, precios por volumen, crédito y remisiones. El servidor exige el feature flag correspondiente además de los permisos.
 
-## 2. Module Structure
+## Dependencias y persistencia
 
-Example:
+Los controllers validan y entregan DTOs. Los servicios aplican reglas de dominio y coordinan operaciones. El acceso a datos del negocio usa el manager del `QueryRunner` de la petición, disponible vía `AsyncLocalStorage`. El pool de plataforma consulta únicamente datos centrales y las tareas DDL usan credenciales administrativas separadas.
 
-vehicles/
-- vehicles.controller.ts
-- vehicles.module.ts
-- vehicles.service.ts
-- dao/vehicle.dao.ts
-- dto/
-- entities/vehicle.entity.ts
-- mapper/vehicle.mapper.ts
+En una sola base PostgreSQL, `platform` contiene datos centrales y cada negocio usa `tenant_<id>`. El API deriva schema y rol de un identificador validado que proviene de la sesión autenticada. En la transacción activa aplica `SET LOCAL ROLE` y `SET LOCAL search_path`. El rol asignado tiene permisos sobre su propio schema. El rol de conexión del pool compartido puede seleccionar esos roles, por lo que la protección de su credencial y la validación del contexto son parte del aislamiento.
 
-## 3. Responsibilities
+Los schemas de negocio guardan referencias lógicas a identidades centrales. Una restauración individual valida esas referencias y la versión del schema antes de reabrir las operaciones. Los cambios de base se aplican mediante migraciones versionadas.
 
-### Controller
+## Límites transaccionales
 
-- Defines REST endpoints.
-- Receives HTTP parameters and request bodies.
-- Uses DTOs for input validation.
-- Invokes services.
-- Returns HTTP responses.
-- Applies authentication and authorization metadata.
-
-### Service
-
-- Implements business rules.
-- Coordinates operations between DAOs.
-- Validates relationships and resource availability.
-- Coordinates database transactions when multiple records must change.
-- Raises appropriate application exceptions.
-
-### DAO
-
-- Encapsulates database access.
-- Uses TypeORM repositories.
-- Implements queries and persistence operations.
-- Avoids implementing business rules that belong to services.
-
-### DTO
-
-- Defines request and response contracts.
-- Validates incoming data using class-validator.
-- Prevents clients from directly controlling protected fields.
-
-### Entity
-
-- Defines TypeORM columns, relationships and database constraints.
-- Represents persisted data.
-
-### Mapper
-
-- Converts entities into response DTOs.
-- Centralizes transformations between persistence objects and external representations.
-- Prevents persistence-specific fields from leaking into API responses.
-
-## 4. Dependency Direction
-
-- Controllers depend on services.
-- Services depend on concrete DAOs and other required services.
-- DAOs depend on TypeORM.
-- Mappers transform data between entities and DTOs.
-- DTOs must not depend on TypeORM entities.
-- Entities must not depend on controllers or DTOs.
-
-## 5. Cross-cutting Components
-
-The common directory contains reusable decorators, guards, filters and other shared components.
-
-Authentication and authorization must be implemented using NestJS guards.
-
-## 6. Database Transactions
-
-Operations that update a maintenance record and vehicle availability must be atomic.
-
-Scheduling and assignment operations must prevent concurrent requests from violating vehicle and mechanic availability rules.
-
-## 7. Error Handling
-
-The API must use appropriate NestJS HTTP exceptions.
-
-Database uniqueness or scheduling conflicts must be translated into descriptive HTTP 409 responses where appropriate.
-
-Unexpected errors must not expose sensitive database details.
+- La confirmación de venta coordina turno, ítems, pagos, crédito y movimientos de inventario en una sola transacción. Los reintentos usan una clave de idempotencia.
+- Las ventas confirmadas conservan importes, impuestos y costos aplicados en ese momento. Las anulaciones y devoluciones generan movimientos compensatorios y auditoría.
+- Un pago manual del POS y un cobro de suscripción SaaS tienen flujos separados. Una referencia o un QR de pago del POS no confirma una transacción en una pasarela.
+- Redis mantiene sesiones revocables y rate limiting. PostgreSQL conserva el estado financiero del POS.

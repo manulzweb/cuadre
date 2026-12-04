@@ -1,24 +1,23 @@
-// src/common/guards/auth.guard.ts
-
 import {
   CanActivate,
   ExecutionContext,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
-import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
-import { ACCESS_TOKEN_COOKIE } from '../constants/cookie.constant.js';
+import type { AuthChannel } from '../constants/cookie.constant.js';
 import { IS_PUBLIC_KEY } from '../constants/public-key.constant.js';
+import type { AuthenticatedUser } from '../decorators/current-user.decorator.js';
+import { AccessTokenService } from '../../modules/auth/access-token.service.js';
+import { SessionStore } from '../../modules/auth/session-store.js';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
   constructor(
-    private readonly jwtService: JwtService,
+    private readonly accessTokens: AccessTokenService,
+    private readonly sessions: SessionStore,
     private readonly reflector: Reflector,
-    private readonly configService: ConfigService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -26,70 +25,70 @@ export class AuthGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
-
-    if (isPublic) {
-      return true;
-    }
+    if (isPublic) return true;
 
     const request = context.switchToHttp().getRequest<Request>();
-    const token = this.extractToken(request);
+    const token = this.extractBearer(request);
+    if (!token) throw this.unauthorized('AUTH_TOKEN_MISSING', 'Falta el access token');
 
-    if (!token) {
-      throw new UnauthorizedException({
-        statusCode: 401,
-        code: 'AUTH_INVALID_CREDENTIALS',
-        message: 'No se proporcionó un token de acceso válido',
-      });
-    }
-
+    let claims;
     try {
-      const secret = this.configService.get<string>('jwt.accessSecret');
-      const payload = await this.jwtService.verifyAsync(token, { secret });
-
-      if (payload.tokenType !== 'ACCESS') {
-        throw new UnauthorizedException({
-          statusCode: 401,
-          code: 'AUTH_INVALID_CREDENTIALS',
-          message: 'Tipo de token inválido para este recurso',
-        });
-      }
-
-      (request as any).user = {
-        id: payload.sub,
-        email: payload.email,
-        role: payload.role,
-        tokenType: payload.tokenType,
-      };
-
-      return true;
-    } catch (err: any) {
-      if (err instanceof UnauthorizedException) {
-        throw err;
-      }
-      throw new UnauthorizedException({
-        statusCode: 401,
-        code:
-          err.name === 'TokenExpiredError'
-            ? 'AUTH_TOKEN_EXPIRED'
-            : 'AUTH_INVALID_CREDENTIALS',
-        message:
-          err.name === 'TokenExpiredError'
-            ? 'El token de acceso ha expirado'
-            : 'Token de acceso inválido',
-      });
+      claims = await this.accessTokens.verify(token);
+    } catch (error) {
+      const expired = error instanceof Error && error.name === 'TokenExpiredError';
+      throw this.unauthorized(
+        expired ? 'AUTH_TOKEN_EXPIRED' : 'AUTH_TOKEN_INVALID',
+        expired ? 'El access token venció' : 'El access token no es válido',
+      );
     }
+
+    if (
+      claims.tokenType !== 'ACCESS' ||
+      (claims.channel !== 'pos' && claims.channel !== 'platform') ||
+      typeof claims.sub !== 'string' ||
+      typeof claims.sid !== 'string' ||
+      !Number.isInteger(claims.tokenVersion)
+    ) {
+      throw this.unauthorized('AUTH_TOKEN_INVALID', 'Claims de acceso inválidos');
+    }
+
+    const touch = !['GET', 'HEAD', 'OPTIONS'].includes(request.method);
+    const session = await this.sessions.read(claims.channel, claims.sid, touch);
+    if (session.status !== 'ok') {
+      throw this.unauthorized(
+        session.status === 'expired' ? 'SESSION_EXPIRED' : 'SESSION_REVOKED',
+        'La sesión no existe, venció o fue revocada',
+      );
+    }
+    const identity = session.identity;
+    if (
+      identity.userId !== claims.sub ||
+      identity.tenantId !== claims.tid ||
+      identity.tokenVersion !== claims.tokenVersion
+    ) {
+      throw this.unauthorized('SESSION_REVOKED', 'La sesión cambió o fue revocada');
+    }
+
+    const authenticated: AuthenticatedUser = {
+      id: identity.userId,
+      email: identity.email,
+      tenantId: identity.tenantId,
+      sessionId: claims.sid,
+      channel: claims.channel as AuthChannel,
+      tokenVersion: identity.tokenVersion,
+      roles: identity.roles,
+      permissions: identity.permissions,
+    };
+    (request as Request & { user: AuthenticatedUser }).user = authenticated;
+    return true;
   }
 
-  private extractToken(request: Request): string | undefined {
-    // 1. Primary: HttpOnly cookie
-    if (request.cookies?.[ACCESS_TOKEN_COOKIE]) {
-      return request.cookies[ACCESS_TOKEN_COOKIE];
-    }
-    // 2. Secondary fallback: Authorization Bearer header
-    const authHeader = request.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      return authHeader.split(' ')[1];
-    }
-    return undefined;
+  private extractBearer(request: Request): string | undefined {
+    const authorization = request.headers.authorization;
+    return authorization ? /^Bearer ([^\s]+)$/.exec(authorization)?.[1] : undefined;
+  }
+
+  private unauthorized(code: string, message: string): UnauthorizedException {
+    return new UnauthorizedException({ code, message });
   }
 }

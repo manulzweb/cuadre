@@ -1,79 +1,21 @@
-# FleetCore Constitution
+# Constitución de Cuadre POS
 
-## 1. Purpose
+## Producto
 
-FleetCore is a REST API designed to manage a transport company's vehicles, mechanics, workshops and maintenance operations.
+Cuadre POS es un SaaS multi-tenant de operación de ventas para pymes. Retail, Gastronomía y B2B comparten una sola API y activan módulos de acuerdo con el flujo de negocio.
 
-## 2. Technology Stack
+## Stack acordado
 
-- NestJS
-- TypeScript
-- PostgreSQL
-- TypeORM
-- JWT
-- bcrypt
-- class-validator
-- class-transformer
-- Jest
-- Supertest
-- Swagger
-- UUIDv7
+- NestJS y TypeScript para la API.
+- PostgreSQL y TypeORM para persistencia.
+- Redis para sesiones, revocación y rate limiting.
+- Better Auth para identidad y un JWT de NestJS para acceso operativo.
+- Angular para POS y plataforma.
 
-## 3. Architecture
+## Estándares de desarrollo
 
-The application must use a layered architecture organized into NestJS modules.
-
-Each business module must contain the components it requires:
-
-- Controller
-- Service
-- DAO
-- DTO
-- Entity
-- Mapper
-
-Not every module must contain every component if it is unnecessary.
-
-## 4. Component Responsibilities
-
-- Controllers handle HTTP requests and responses.
-- Services implement business rules and coordinate operations.
-- DAOs handle database access through TypeORM repositories.
-- DTOs define and validate request and response data.
-- Entities represent database records.
-- Mappers convert entities into response DTOs and map incoming data when appropriate.
-
-## 5. Security
-
-- Passwords must be hashed using bcrypt.
-- Private endpoints must require valid JWT authentication.
-- The application must support ADMIN and TECHNICIAN roles.
-- Authorization must use custom decorators and guards.
-- At least one integration endpoint must require an API key.
-- Secrets must be provided through environment variables.
-- Public registration must not allow unrestricted ADMIN role assignment.
-
-## 6. Data Integrity
-
-- Vehicle license plates must be unique.
-- Foreign keys must protect relational integrity.
-- Historical maintenance records must be preserved.
-- Maintenance status changes and vehicle availability updates must be transactional.
-- Concurrent operations must not violate scheduling constraints.
-- Database changes must be versioned through migrations.
-
-## 7. Development Standards
-
-- Controllers must not contain business rules.
-- DTOs must not be used as TypeORM entities.
-- DAOs must encapsulate database access.
-- Services must not depend on HTTP request or response objects.
-- Mappers must centralize entity-to-DTO transformations.
-- Business rules must be covered by automated tests.
-- Seeders must provide reproducible initial data.
-
-## 8. Verification
-
-Each feature must have documented requirements, acceptance criteria, implementation tasks and automated tests.
-
-A feature is complete only when its implementation satisfies its specification.
+- Controller para transporte, DTO para contrato y validación, servicio para reglas y DAO o repositorio para persistencia cuando aporta claridad.
+- El contexto autenticado determina el tenant. Todas las operaciones de un tenant se ejecutan bajo su rol de PostgreSQL y dentro del alcance transaccional.
+- Las operaciones financieras son trazables. El servidor calcula importes y determina autorizaciones.
+- Cada módulo documenta el comportamiento, los criterios de aceptación, el plan y las tareas en `specs/features/`.
+- Para declarar completo un flujo se revisan las ramas de error, las validaciones y la persistencia. La compilación complementa la revisión de código. Los flujos que dependen de PostgreSQL, Redis o un proveedor requieren verificación con esas dependencias.

@@ -25,7 +25,7 @@ export class RolesGuard implements CanActivate {
 
     const { user } = context.switchToHttp().getRequest();
 
-    if (!user || !user.role) {
+    if (!user || !Array.isArray(user.roles)) {
       throw new ForbiddenException({
         statusCode: 403,
         code: 'FORBIDDEN_ROLE',
@@ -33,7 +33,7 @@ export class RolesGuard implements CanActivate {
       });
     }
 
-    const hasRole = requiredRoles.includes(user.role);
+    const hasRole = requiredRoles.some((role) => user.roles.includes(role));
 
     if (!hasRole) {
       throw new ForbiddenException({

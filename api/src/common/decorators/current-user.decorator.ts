@@ -1,13 +1,17 @@
 // src/common/decorators/current-user.decorator.ts
 
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
+import type { AuthChannel } from '../constants/cookie.constant.js';
 
 export interface AuthenticatedUser {
-  id: number;
+  id: string;
   email: string;
-  role: string;
-  tokenType: string;
-  [key: string]: any;
+  tenantId?: string;
+  sessionId: string;
+  channel: AuthChannel;
+  tokenVersion: number;
+  roles: string[];
+  permissions: string[];
 }
 
 export const CurrentUser = createParamDecorator(
